@@ -5,6 +5,11 @@ param(
     [string]$OutputDir = (Join-Path $PSScriptRoot 'dist')
 )
 $ErrorActionPreference = 'Stop'
+# Minimum baseline x86-64-v3 (AVX2/BMI2/FMA/LZCNT/POPCNT) on x86-64 only;
+# other architectures keep the compiler baseline (aarch64: NEON).
+if ([Environment]::ProcessorArchitecture -eq 'X64') {
+    $env:RUSTFLAGS = '-C target-cpu=x86-64-v3'
+}
 cargo build --release --manifest-path (Join-Path $PSScriptRoot 'Cargo.toml')
 $target = Join-Path $PSScriptRoot 'target\release'
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null

@@ -1,0 +1,8 @@
+# Minimum CPU baseline for the native accelerator: x86-64-v3
+# (AVX2, BMI2, FMA, LZCNT, POPCNT). The intrinsics are gated on
+# cfg(target_arch = "x86_64") with runtime detection, so other
+# architectures (aarch64/NEON) keep the scalar code and auto-vectorise.
+# This file is picked up when cargo runs from this directory; build.ps1
+# and CI set RUSTFLAGS explicitly for the same effect.
+[build]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
