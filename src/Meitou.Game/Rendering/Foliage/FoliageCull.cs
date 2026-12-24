@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Meitou.Data.Native;
 using Meitou.Data.World;
 using Meitou.Game.Rendering.Sky;
 using Meitou.Game.Rendering.Terrain;
@@ -220,6 +221,10 @@ public static class FoliageCull
     internal static void CullGroup(ReadOnlySpan<FoliageInstanceRecord> instances, in FoliageGroupRange range, Vector2 eye, FoliageCullView view,
         bool record, FoliageCullOutput output, int parts = MeshPart, FogVolumes? fog = null, Vector4 near = default)
     {
+        // Native first (bit-identical, docs/perf-native.md); a miss falls through to the loop below.
+        if (TryNativeCullGroup(instances, range, eye, view, record, output, parts, fog, near))
+            return;
+
         output.Count = output.InRangeCount = output.ImpostorCount = output.FogCulled = 0;
         bool split = range.HasImpostor;
         for (int i = 0; i < instances.Length; i++)
@@ -279,6 +284,39 @@ public static class FoliageCull
                 output.ImpostorVisible[output.ImpostorCount++] = t;
             }
         }
+    }
+
+    /// <summary>
+    /// The native cull (<see cref="NativePerf.TryCullGroup"/>), sizing the output arrays to the group first.
+    /// Returns false when the library is absent or the call failed.
+    /// </summary>
+    static bool TryNativeCullGroup(ReadOnlySpan<FoliageInstanceRecord> instances, in FoliageGroupRange range, Vector2 eye,
+        FoliageCullView view, bool record, FoliageCullOutput output, int parts, FogVolumes? fog, Vector4 near)
+    {
+        if (output.Visible.Length < instances.Length) Array.Resize(ref output.Visible, instances.Length);
+        if (output.ImpostorVisible.Length < instances.Length) Array.Resize(ref output.ImpostorVisible, instances.Length);
+        if (output.InRange.Length < instances.Length)
+        {
+            Array.Resize(ref output.InRange, instances.Length);
+            Array.Resize(ref output.InRangeFade, instances.Length);
+            Array.Resize(ref output.InRangeMesh, instances.Length);
+            Array.Resize(ref output.InRangeImpostor, instances.Length);
+        }
+
+        Span<Vector4> fogData = stackalloc Vector4[10];
+        bool fogEnabled = fog is not null && fog.WriteCull(fogData);
+        if (!NativePerf.TryCullGroup(instances, view.Planes, range.Range, range.RangeSquared, range.InverseBand,
+                range.Transition, range.InverseTransitionBand, range.Gain, eye.X, eye.Y, parts, record,
+                output.Visible, output.ImpostorVisible, output.InRange, output.InRangeFade, output.InRangeMesh,
+                output.InRangeImpostor, fogData, fogEnabled, near, out int visibleCount, out int impostorCount,
+                out int inRangeCount, out int fogCulled))
+            return false;
+
+        output.Count = visibleCount;
+        output.ImpostorCount = impostorCount;
+        output.InRangeCount = inRangeCount;
+        output.FogCulled = fogCulled;
+        return true;
     }
 
     /// <summary>
