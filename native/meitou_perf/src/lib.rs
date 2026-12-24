@@ -45,6 +45,86 @@ fn expand565(c: u16, rgba: &mut [i32]) {
     rgba[3] = 255;
 }
 
+#[cfg(target_arch = "x86_64")]
+mod simd {
+    use std::arch::x86_64::*;
+
+    /// Colour-block palette gather (AVX2): the 16 pixels are the four
+    /// packed RGBA palette entries selected by the 2-bit indices. Integer
+    /// only, so the result is bit-identical to the scalar loop.
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn colour_block_gather(palette: &[u32; 4], indices: u32, block: &mut [u8; 64]) {
+        let base = palette.as_ptr() as *const i32;
+        let out = block.as_mut_ptr() as *mut u32;
+        for half in 0..2 {
+            let idx: __m256i = _mm256_set_epi32(
+                ((indices >> (2 * (half * 8 + 7))) & 3) as i32,
+                ((indices >> (2 * (half * 8 + 6))) & 3) as i32,
+                ((indices >> (2 * (half * 8 + 5))) & 3) as i32,
+                ((indices >> (2 * (half * 8 + 4))) & 3) as i32,
+                ((indices >> (2 * (half * 8 + 3))) & 3) as i32,
+                ((indices >> (2 * (half * 8 + 2))) & 3) as i32,
+                ((indices >> (2 * (half * 8 + 1))) & 3) as i32,
+                ((indices >> (2 * (half * 8))) & 3) as i32,
+            );
+            let gathered = _mm256_i32gather_epi32(base, idx, 4);
+            _mm256_storeu_si256(out.add(half * 8) as *mut __m256i, gathered);
+        }
+    }
+
+    /// Channel-block palette shuffle (SSE3): 16 values selected by 3-bit
+    /// indices from an 8-entry palette. Integer only, bit-identical.
+    #[target_feature(enable = "sse3")]
+    pub unsafe fn channel_block_shuffle(palette: &[u8; 16], bits: u64, values: &mut [u8; 16]) {
+        let table = _mm_loadu_si128(palette.as_ptr() as *const __m128i);
+        for half in 0..2 {
+            let mut mask = [0u8; 16];
+            for j in 0..8 {
+                mask[j] = ((bits >> (3 * (half * 8 + j))) & 7) as u8;
+            }
+            let shuffled = _mm_shuffle_epi8(table, _mm_loadu_si128(mask.as_ptr() as *const __m128i));
+            _mm_storeu_si128(values.as_mut_ptr().add(half * 8) as *mut __m128i, shuffled);
+        }
+    }
+
+    /// Frustum test for 4 spheres at once (SSE2). Per lane the dot is
+    /// accumulated in the same order as the scalar loop
+    /// (`p.x*s.x + p.y*s.y + p.z*s.z + p.w`), and the threshold is
+    /// `radius * (-length)`, so every comparison is bit-identical.
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn spheres_visible_4(
+        spheres: &[f32; 16],
+        planes: &[f32],
+        lengths: &[f32],
+        out: &mut [u8; 4],
+    ) {
+        let x = _mm_set_ps(spheres[12], spheres[8], spheres[4], spheres[0]);
+        let y = _mm_set_ps(spheres[13], spheres[9], spheres[5], spheres[1]);
+        let z = _mm_set_ps(spheres[14], spheres[10], spheres[6], spheres[2]);
+        let r = _mm_set_ps(spheres[15], spheres[11], spheres[7], spheres[3]);
+        let mut vis = _mm_set1_ps(1.0);
+        for (pi, p) in planes.chunks_exact(4).enumerate() {
+            let dot = _mm_add_ps(
+                _mm_add_ps(
+                    _mm_add_ps(
+                        _mm_mul_ps(_mm_set1_ps(p[0]), x),
+                        _mm_mul_ps(_mm_set1_ps(p[1]), y),
+                    ),
+                    _mm_mul_ps(_mm_set1_ps(p[2]), z),
+                ),
+                _mm_set1_ps(p[3]),
+            );
+            let threshold = _mm_mul_ps(r, _mm_set1_ps(-lengths[pi]));
+            vis = _mm_and_ps(vis, _mm_cmpge_ps(dot, threshold));
+        }
+        // movemask reads the sign bit, so test "vis != 0" (cmpne yields -1.0).
+        let mask = _mm_movemask_ps(_mm_cmpneq_ps(vis, _mm_setzero_ps()));
+        for i in 0..4 {
+            out[i] = if (mask >> i) & 1 != 0 { 1 } else { 0 };
+        }
+    }
+}
+
 fn decode_colour_block(src: &[u8], block: &mut [u8; 64], allow_one_bit_alpha: bool) {
     let c0 = u16::from_le_bytes([src[0], src[1]]);
     let c1 = u16::from_le_bytes([src[2], src[3]]);
@@ -67,6 +147,17 @@ fn decode_colour_block(src: &[u8], block: &mut [u8; 64], allow_one_bit_alpha: bo
     palette[11] = 255;
     if c0 > c1 || !allow_one_bit_alpha {
         palette[15] = 255;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        let packed: [u32; 4] = std::array::from_fn(|k| {
+            (palette[k * 4] as u32)
+                | ((palette[k * 4 + 1] as u32) << 8)
+                | ((palette[k * 4 + 2] as u32) << 16)
+                | ((palette[k * 4 + 3] as u32) << 24)
+        });
+        unsafe { simd::colour_block_gather(&packed, indices, block) };
+        return;
     }
     for i in 0..16 {
         let p = ((indices >> (2 * i)) & 3) as usize * 4;
@@ -96,6 +187,15 @@ fn decode_channel_block(src: &[u8], values: &mut [u8; 16]) {
     let mut bits: u64 = 0;
     for i in 0..6 {
         bits |= (src[2 + i] as u64) << (8 * i);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("sse3") {
+        let mut table = [0u8; 16];
+        for i in 0..8 {
+            table[i] = palette[i] as u8;
+        }
+        unsafe { simd::channel_block_shuffle(&table, bits, values) };
+        return;
     }
     for i in 0..16 {
         values[i] = palette[((bits >> (3 * i)) & 7) as usize] as u8;
@@ -304,7 +404,19 @@ pub extern "C" fn meitou_sphere_visible_batch(
     for p in planes_slice.chunks_exact(4) {
         lengths.push((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt());
     }
-    for (idx, s) in spheres_slice.chunks_exact(4).enumerate() {
+    let mut idx = 0;
+    #[cfg(target_arch = "x86_64")]
+    {
+        for chunk in 0..(sphere_count / 4) {
+            let mut group = [0f32; 16];
+            group.copy_from_slice(&spheres_slice[chunk * 16..(chunk + 1) * 16]);
+            let mut out4 = [0u8; 4];
+            unsafe { simd::spheres_visible_4(&group, planes_slice, &lengths, &mut out4) };
+            out_slice[idx..idx + 4].copy_from_slice(&out4);
+            idx += 4;
+        }
+    }
+    for s in spheres_slice[idx * 4..].chunks_exact(4) {
         let mut visible = true;
         for (pi, p) in planes_slice.chunks_exact(4).enumerate() {
             if p[0] * s[0] + p[1] * s[1] + p[2] * s[2] + p[3] < -s[3] * lengths[pi] {
@@ -313,6 +425,7 @@ pub extern "C" fn meitou_sphere_visible_batch(
             }
         }
         out_slice[idx] = if visible { 1 } else { 0 };
+        idx += 1;
     }
     1
 }
@@ -690,6 +803,24 @@ mod tests {
             planes.as_ptr(), 1, spheres.as_ptr(), 2, out.as_mut_ptr(),
         ), 1);
         assert_eq!(out, [0, 1]);
+    }
+
+    #[test]
+    fn frustum_batch_simd_and_remainder() {
+        // Plane x + 0 >= 0; five spheres: four through the SIMD chunk, one remainder.
+        let planes = [1.0f32, 0.0, 0.0, 0.0];
+        let spheres = [
+            -1.0f32, 0.0, 0.0, 0.5, // out
+            1.0, 0.0, 0.0, 0.5, // in
+            0.5, 0.0, 0.0, 0.5, // in (touches plane)
+            -0.5, 0.0, 0.0, 0.5, // in (touches the plane: dot == -radius * length)
+            2.0, 0.0, 0.0, 1.0, // in (remainder)
+        ];
+        let mut out = [0u8; 5];
+        assert_eq!(meitou_sphere_visible_batch(
+            planes.as_ptr(), 1, spheres.as_ptr(), 5, out.as_mut_ptr(),
+        ), 1);
+        assert_eq!(out, [0, 1, 1, 1, 1]);
     }
 
     #[test]

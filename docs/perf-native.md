@@ -10,6 +10,20 @@ and copies the DLL into `native/meitou_perf/dist/`; place it beside the game
 executable). C header: `native/meitou_perf/include/meitou_perf.h`. Tests:
 `cargo test --manifest-path native/meitou_perf/Cargo.toml`.
 
+**Baseline**: builds target `x86-64-v3` (AVX2/BMI2/FMA/LZCNT/POPCNT) on
+x86-64 (`RUSTFLAGS`, `build.ps1`, CI). SIMD paths are gated on
+`cfg(target_arch = "x86_64")` with runtime detection and fall back to the
+scalar code: AVX2 gather for colour blocks, SSE3 shuffle for channel blocks,
+SSE2 across 4 spheres for the frustum batch (per-lane float order identical
+to the scalar loop). Other architectures (aarch64/NEON) keep the scalar
+code, which the compiler auto-vectorises — nothing is slower there.
+
+**Upstream sync**: `scripts/sync-upstream.ps1` rebases local commits onto
+`upstream/master` (VlcekM/MeitouClient) and pushes; it refuses a dirty tree
+and aborts on conflict. `.github/workflows/upstream-sync.yml` runs it weekly
+and on demand, using the `SYNC_TOKEN` secret (PAT with write access to the
+fork).
+
 ## Kernels in use
 
 - **DDS decode** (`DdsDecoder.Decode`): BC1/BC2/BC3/BC4/BC5/RxGB and
