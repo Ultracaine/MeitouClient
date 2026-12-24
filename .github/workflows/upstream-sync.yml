@@ -1,0 +1,19 @@
+# Weekly upstream sync for the fork: rebases local commits onto
+# upstream/master (VlcekM/MeitouClient) and pushes. Requires a PAT with
+# write access to this fork in the SYNC_TOKEN secret; without it the
+# checkout fails and nothing is pushed. On a rebase conflict the script
+# aborts and the job fails instead of force-pushing a broken state.
+name: upstream-sync
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+      - run: pwsh scripts/sync-upstream.ps1
