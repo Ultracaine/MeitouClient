@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using Meitou.Data.Native;
 
 namespace Meitou.Data.Textures;
 
@@ -93,6 +94,11 @@ public static class DdsDecoder
     public static void Decode(DdsFormat format, DdsPixelMasks? masks, ReadOnlySpan<byte> data, int width, int height, Span<byte> rgba)
     {
         if (rgba.Length < width * height * 4) throw new ArgumentException("Target too small.", nameof(rgba));
+        // Native first (bit-identical integer arithmetic); BC7 and bad data fall back below.
+        if (format != DdsFormat.Bc7 && NativePerf.TryDecodeDds((int)format, masks?.BitCount ?? 0,
+                masks?.Red ?? 0, masks?.Green ?? 0, masks?.Blue ?? 0, masks?.Alpha ?? 0, masks?.Luminance ?? false,
+                data, width, height, rgba))
+            return;
         if (format == DdsFormat.Uncompressed)
         {
             DecodeUncompressed(masks ?? throw new ArgumentNullException(nameof(masks)), data, width, height, rgba);
