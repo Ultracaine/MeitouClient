@@ -35,6 +35,7 @@ Not built, by design: the original's developer key tools listed in [UI input](ga
 - [modding-dependencies](modding-dependencies.md): code mods building on code mods: versions, `dependencies`, shared assemblies, Arrange
 - [modding-status-effects](modding-status-effects.md): status effects across mods: tags, HUD priority, compatibility rules, agent checklist
 - [native-ui](native-ui.md)
+- [perf-native](perf-native.md): the Rust `meitou_perf` accelerator, its kernels and the ranked native candidates
 - [optional-fixes](optional-fixes.md): faithful original behaviour that reads as a bug, each with a Fixes setting or to get one
 - [render-clouds](render-clouds.md)
 - [render-distance-benchmark](render-distance-benchmark.md)
