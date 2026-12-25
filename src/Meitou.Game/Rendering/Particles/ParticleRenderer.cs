@@ -1252,6 +1252,8 @@ public sealed unsafe class ParticleRenderer : IEffectGroups, IDisposable
     {
         var units = _drawUnits;
         units.Clear();
+        float[] planeLengths = new float[planes.Length];
+        for (int i = 0; i < planes.Length; i++) planeLengths[i] = new Vector3(planes[i].X, planes[i].Y, planes[i].Z).Length();
         for (int gi = 0; gi < _groups.Count; gi++)
         {
             var g = _groups.At(gi);
@@ -1263,7 +1265,7 @@ public sealed unsafe class ParticleRenderer : IEffectGroups, IDisposable
                 if (u.Radius != float.PositiveInfinity)
                 {
                     if (u.DistanceToCamera - u.Radius > DrawRange) continue;
-                    if (!InFrustum(planes, u.Position - eye, u.Radius)) continue;
+                    if (!InFrustum(planes, planeLengths, u.Position - eye, u.Radius)) continue;
                 }
 
                 units.Add((u, g.Effect.Type is EffectType.CameraRain or EffectType.CameraAcidRain, g.Effect.IsCameraGroup, g.Entry is null));
@@ -1648,9 +1650,10 @@ public sealed unsafe class ParticleRenderer : IEffectGroups, IDisposable
         float needed = 1)
     {
         double area = 0;
+        float fx = forward.X, fy = forward.Y, fz = forward.Z;
         foreach (ref readonly var p in instances)
         {
-            float scale = pixelsPerUnit / Math.Max(Vector3.Dot(p.Position, forward), nearPlane);
+            float scale = pixelsPerUnit / Math.Max(p.Position.X * fx + p.Position.Y * fy + p.Position.Z * fz, nearPlane);
             area += (double)p.Width * p.Height * scale * scale;
         }
         float fill = (float)(area / screenPixels);
@@ -1926,10 +1929,13 @@ public sealed unsafe class ParticleRenderer : IEffectGroups, IDisposable
     /// <summary>
     /// Whether the sphere at <paramref name="centre"/> of <paramref name="radius"/> is not wholly outside any of <paramref name="planes"/>.
     /// </summary>
-    static bool InFrustum(Vector4[] planes, Vector3 centre, float radius)
+    static bool InFrustum(Vector4[] planes, float[] lengths, Vector3 centre, float radius)
     {
-        foreach (var p in planes)
-            if (p.X * centre.X + p.Y * centre.Y + p.Z * centre.Z + p.W < -radius * new Vector3(p.X, p.Y, p.Z).Length()) return false;
+        for (int i = 0; i < planes.Length; i++)
+        {
+            var p = planes[i];
+            if (p.X * centre.X + p.Y * centre.Y + p.Z * centre.Z + p.W < -radius * lengths[i]) return false;
+        }
         return true;
     }
 
@@ -1940,9 +1946,11 @@ public sealed unsafe class ParticleRenderer : IEffectGroups, IDisposable
     static int PartitionByDepth(Span<ParticleInstance> instances, Vector3 forward, float nearPlane)
     {
         int front = 0;
+        float fx = forward.X, fy = forward.Y, fz = forward.Z;
         for (int i = 0; i < instances.Length; i++)
         {
-            if (Vector3.Dot(instances[i].Position, forward) >= nearPlane) continue;
+            var p = instances[i].Position;
+            if (p.X * fx + p.Y * fy + p.Z * fz >= nearPlane) continue;
             (instances[front], instances[i]) = (instances[i], instances[front]);
             front++;
         }

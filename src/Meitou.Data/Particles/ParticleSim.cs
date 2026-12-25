@@ -184,7 +184,15 @@ public sealed class ParticleSimulation
     /// <summary>
     /// How many particles all techniques hold now.
     /// </summary>
-    public int ParticleCount => _techniques.Sum(t => t.Count);
+    public int ParticleCount
+    {
+        get
+        {
+            int total = 0;
+            foreach (var t in _techniques) total += t.Count;
+            return total;
+        }
+    }
     /// <summary>
     /// The system's techniques, as <see cref="TechniqueParticleCount"/> numbers them.
     /// </summary>
@@ -322,6 +330,14 @@ public sealed class ParticleSimulation
         /// Emitter exclusion mask of the last vortex affector (null when none are excluded).
         /// </summary>
         public bool[]? VortexExcluded;
+        /// <summary>
+        /// Each affector's emitter exclusion mask, built once: the emitters are fixed, so a step does not rebuild it.
+        /// </summary>
+        public readonly bool[][] Excluded;
+        /// <summary>
+        /// The largest observer interval, built once.
+        /// </summary>
+        public readonly float ObserverMaxInterval;
 
         /// <summary>
         /// An empty pool for <paramref name="def"/>, sized for its first particles.
@@ -335,6 +351,10 @@ public sealed class ParticleSimulation
             })];
             Forces = [.. def.Affectors.Select(a => a.Force)];
             RandomiserClock = new float[def.Affectors.Count];
+            Excluded = def.Affectors.Select(a => a.ExcludedEmitters.Count > 0
+                ? def.Emitters.Select(e => a.ExcludedEmitters.Contains(e.Name)).ToArray()
+                : Array.Empty<bool>()).ToArray();
+            ObserverMaxInterval = def.Observers.Count > 0 ? Math.Max(def.Observers.Max(o => o.Interval), 0) : 0;
             HasGravity = def.Affectors.Any(a => a.Type == PuAffectorType.Gravity);
             Capacity = Math.Max(def.VisualQuota, 0);
             Resize(Math.Min(Capacity, InitialPool));
@@ -803,17 +823,11 @@ public sealed class ParticleSimulation
         t.VortexOmega = 0;
         t.VortexExcluded = null;
         var affectors = t.Def.Affectors;
-        var emitters = t.Def.Emitters;
         for (int k = 0; k < affectors.Count; k++)
         {
             var a = affectors[k];
             if (!a.Enabled) continue;
-            bool[]? excluded = null;
-            if (a.ExcludedEmitters.Count > 0)
-            {
-                excluded = new bool[emitters.Count];
-                for (int e = 0; e < emitters.Count; e++) excluded[e] = a.ExcludedEmitters.Contains(emitters[e].Name);
-            }
+            bool[]? excluded = t.Excluded[k].Length == 0 ? null : t.Excluded[k];
             int n = t.Count;
             switch (a.Type)
             {
@@ -876,8 +890,16 @@ public sealed class ParticleSimulation
     /// </summary>
     void AffectScale(TechniqueState t, PuAffectorDef a, bool[]? excluded, int n, float dt)
     {
+        // Fixed dynamics read at the system's age are the same for every particle: hoist them once.
+        bool hoisted = a.SinceStartSystem && (a.ScaleXyz?.IsFixed ?? (a.ScaleX?.IsFixed ?? false) && (a.ScaleY?.IsFixed ?? false) && (a.ScaleZ?.IsFixed ?? false));
+        float hoistedX = 0, hoistedY = 0, hoistedZ = 0;
+        if (hoisted)
+        {
+            if (a.ScaleXyz is not null) hoistedX = hoistedY = hoistedZ = a.ScaleXyz.A;
+            else { hoistedX = a.ScaleX?.A ?? 0; hoistedY = a.ScaleY?.A ?? 0; hoistedZ = a.ScaleZ?.A ?? 0; }
+        }
         var scaleStep = Scale * (dt * Size);
-        ForRange(n, (t, a, excluded, scaleStep, Time), static (int lo, int hi, in (TechniqueState t, PuAffectorDef a, bool[]? excluded, Vector3 s, float time) st) =>
+        ForRange(n, (t, a, excluded, scaleStep, Time, hoisted, hoistedX, hoistedY, hoistedZ), static (int lo, int hi, in (TechniqueState t, PuAffectorDef a, bool[]? excluded, Vector3 s, float time, bool hoisted, float hx, float hy, float hz) st) =>
         {
             var t = st.t;
             var a = st.a;
@@ -890,11 +912,15 @@ public sealed class ParticleSimulation
                 // The scale is a rate: units per second, times the system scale, added to the size; xyz_scale alone when it is
                 // given, else x / y / z; read at the life fraction or the system's age. A size that would not stay above 0 is
                 // left as it was (Verified, the plugin's ScaleAffector::_affect and setOwnDimensions).
-                float f = a.SinceStartSystem ? time : t.Age[i] / t.Life[i];
                 float rx, ry, rz;
-                if (a.ScaleXyz is not null) rx = ry = rz = a.ScaleXyz.Evaluate(f);
+                if (st.hoisted) { rx = st.hx; ry = st.hy; rz = st.hz; }
                 else
-                    (rx, ry, rz) = (a.ScaleX?.Evaluate(f) ?? 0, a.ScaleY?.Evaluate(f) ?? 0, a.ScaleZ?.Evaluate(f) ?? 0);
+                {
+                    float f = a.SinceStartSystem ? time : t.Age[i] / t.Life[i];
+                    if (a.ScaleXyz is not null) rx = ry = rz = a.ScaleXyz.Evaluate(f);
+                    else
+                        (rx, ry, rz) = (a.ScaleX?.Evaluate(f) ?? 0, a.ScaleY?.Evaluate(f) ?? 0, a.ScaleZ?.Evaluate(f) ?? 0);
+                }
                 float w = t.Width[i] + rx * s.X, h = t.Height[i] + ry * s.Y, d = t.Depth[i] + rz * s.Z;
                 if (w > 0) t.Width[i] = w;
                 if (h > 0) t.Height[i] = h;
@@ -1252,7 +1278,7 @@ public sealed class ParticleSimulation
                 }
             }
         }
-        if (t.Def.Observers.Count > 0 && t.ObserverClock >= Math.Max(t.Def.Observers.Max(o => o.Interval), 0))
+        if (t.Def.Observers.Count > 0 && t.ObserverClock >= t.ObserverMaxInterval)
             t.ObserverClock = 0;
     }
 
@@ -1372,6 +1398,25 @@ public sealed class ParticleSimulation
         bool hasAhead = ahead > 1e-6f;
         bool hasVortex = hasAhead && MathF.Abs(t.VortexOmega) > 1e-6f;
         var vortexQ = hasVortex ? Quaternion.CreateFromAxisAngle(t.VortexAxis, t.VortexOmega * ahead) : Quaternion.Identity;
+        if (ahead == 0f && turn.IsIdentity)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                var v = new Vector3(t.Vx[i], t.Vy[i], t.Vz[i]);
+                float len = v.Length();
+                destination[i] = new ParticleInstance
+                {
+                    Position = new Vector3(t.X[i], t.Y[i], t.Z[i]) + offset,
+                    Rotation = t.Rotation[i] + t.RotationSpeed[i] * ahead,
+                    Direction = len > 1e-4f ? v / len : Vector3.Zero,
+                    Width = t.Width[i],
+                    Height = t.Height[i],
+                    Depth = t.Depth[i],
+                    Colour = new Vector4(t.R[i] * tint.X, t.G[i] * tint.Y, t.B[i] * tint.Z, t.A[i] * alpha),
+                };
+            }
+            return n;
+        }
         for (int i = 0; i < n; i++)
         {
             var p = new Vector3(t.X[i], t.Y[i], t.Z[i]);
