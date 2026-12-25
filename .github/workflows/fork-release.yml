@@ -1,0 +1,149 @@
+# Fork release: same numbering as upstream (latest v<base> tag, e.g. 0.48.0) plus
+# -rs-x86-64v3, e.g. 0.48.0-rs-x86-64v3. The native accelerator (meitou_perf) is
+# built for x86-64-v3 and shipped beside the exes; only x86-64 runtimes
+# (win-x64, linux-x64). Prerelease, never Latest. Mirrors release.yml but
+# takes the CHANGELOG section of the base version, not of the suffixed one.
+name: Fork release (rs-x86-64v3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_version:
+        description: "Upstream base version without the v, e.g. 0.48.0 (empty: latest v* tag)"
+        required: false
+        default: ""
+      build_only:
+        description: "Upload packages as workflow artifacts without tagging or publishing a release"
+        type: boolean
+        default: false
+      skip_tests:
+        description: "Skip Linux quick tests and Windows and macOS replay checks"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      base: ${{ steps.version.outputs.base }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_BASE: ${{ inputs.base_version }}
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: |
+          $base = $env:INPUT_BASE.Trim().TrimStart('v')
+          if (-not $base) {
+            $tag = git tag -l "v[0-9]*" --sort=-v:refname | Select-Object -First 1
+            if (-not $tag) { throw "no upstream v* tag" }
+            $base = $tag.TrimStart('v')
+          }
+          if ($base -notmatch '^[0-9]+(\.[0-9]+){1,3}$') { throw "bad base version '$base'" }
+          $v = "$base-rs-x86-64v3"
+          if ($env:BUILD_ONLY -eq 'true') {
+            "version=$v" >> $env:GITHUB_OUTPUT
+            "base=$base" >> $env:GITHUB_OUTPUT
+            Set-Content "$env:RUNNER_TEMP/changes.md" "Fork build $v (base v$base, native accelerator x86-64-v3)."
+            exit 0
+          }
+          if (git tag -l "v$v") { throw "tag v$v already exists" }
+          $lines = Get-Content CHANGELOG.md
+          $start = [Array]::IndexOf($lines, "## v$base")
+          if ($start -lt 0) { throw "CHANGELOG.md has no '## v$base' section" }
+          $end = $start + 1
+          while ($end -lt $lines.Count -and -not $lines[$end].StartsWith('## ')) { $end++ }
+          $section = if ($end -gt $start + 1) { ($lines[($start + 1)..($end - 1)] -join "`n").Trim() } else { '' }
+          if (-not $section) { throw "CHANGELOG.md's '## v$base' section is empty" }
+          Set-Content -Path "$env:RUNNER_TEMP/changes.md" -Value "## v$v`n`nFork build of upstream v$base with the native accelerator (meitou_perf) built for x86-64-v3 (AVX2/BMI2/FMA).`n`n$section" -Encoding utf8
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "base=$base" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: changes
+          path: ${{ runner.temp }}/changes.md
+          if-no-files-found: error
+
+  tests:
+    needs: version
+    if: ${{ !inputs.skip_tests }}
+    uses: ./.github/workflows/tests.yml
+
+  package:
+    needs: [version, tests]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.tests.result == 'success' || (inputs.skip_tests && needs.tests.result == 'skipped'))
+    strategy:
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-latest, package: win-x64 }
+          - { rid: linux-x64, os: ubuntu-22.04, package: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: FidelityFX build tools
+        if: matrix.rid == 'linux-x64'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build glslang-tools libvulkan-dev
+
+      - name: Package
+        shell: pwsh
+        run: ./tools/scripts/package-release.ps1 -Version "${{ needs.version.outputs.version }}" -Rid ${{ matrix.rid }} -Output out -Cache "$env:RUNNER_TEMP/release-cache"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zip-${{ matrix.package }}
+          path: out/Meitou-${{ needs.version.outputs.version }}-${{ matrix.package }}.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    needs: [version, package]
+    if: ${{ !cancelled() && !inputs.build_only && needs.version.result == 'success' && needs.package.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zip-*
+          merge-multiple: true
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: changes
+          path: ${{ runner.temp }}
+
+      - name: Tag and release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $zips = @('win-x64', 'linux-x64') | ForEach-Object { "out/Meitou-$env:VERSION-$_.zip" }
+          foreach ($zip in $zips) { if (-not (Test-Path $zip)) { throw "$zip missing" } }
+          $notes = (Get-Content -Raw "$env:RUNNER_TEMP/changes.md").Trim()
+          gh release create "v$env:VERSION" @zips --target $env:GITHUB_SHA `
+            --title "Meitou $env:VERSION" --notes $notes --prerelease --latest=false
