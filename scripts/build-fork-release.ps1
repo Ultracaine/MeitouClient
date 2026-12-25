@@ -65,10 +65,11 @@ if (-not $Token) {
 }
 if (-not $Token) { throw "no GitHub token (set -Token or GH_TOKEN)" }
 $headers = @{ Authorization = "Bearer $Token"; Accept = "application/vnd.github+json" }
-$release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/Ultracaine/MeitouClient/releases" -Headers $headers `
-    -Body (@{ tag_name = "v$Version"; name = "Meitou $Version"; body = $notes; prerelease = $true; draft = $false; target_commitish = $commit } | ConvertTo-Json)
-git -C $Repo tag "v$Version" $commit
+$fullCommit = git -C $Repo rev-parse HEAD
+git -C $Repo tag "v$Version" $fullCommit
 git -C $Repo push origin "v$Version"
+$release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/Ultracaine/MeitouClient/releases" -Headers $headers `
+    -Body (@{ tag_name = "v$Version"; name = "Meitou $Version"; body = $notes; prerelease = $true; draft = $false; target_commitish = $fullCommit } | ConvertTo-Json)
 $assetName = Split-Path $zipPath -Leaf
 $bytes = [IO.File]::ReadAllBytes($zipPath)
 Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/Ultracaine/MeitouClient/releases/$($release.id)/assets?name=$assetName" `
