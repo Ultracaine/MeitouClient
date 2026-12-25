@@ -37,6 +37,7 @@ Not built, by design: the original's developer key tools listed in [UI input](ga
 - [native-ui](native-ui.md)
 - [perf-native](perf-native.md): the Rust `meitou_perf` accelerator, its kernels and the ranked native candidates
 - [fork](fork.md): fork briefing (Ultracaine/MeitouClient): what is done, sync, releases and maintenance — self-contained context for any chat
+- [openspec](../openspec/README.md): fork spec-driven layer (`project.md`, `specs/`, `changes/`)
 - [optional-fixes](optional-fixes.md): faithful original behaviour that reads as a bug, each with a Fixes setting or to get one
 - [render-clouds](render-clouds.md)
 - [render-distance-benchmark](render-distance-benchmark.md)

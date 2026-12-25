@@ -180,35 +180,6 @@ public static class NativePerf
     [DllImport("meitou_perf")]
     static unsafe extern int meitou_sphere_visible_batch(float* planes, ulong planeCount, float* spheres,
         ulong sphereCount, byte* destination);
-
-    /// <summary>
-    /// Bilinearly interpolates <paramref name="samples"/> (row-major
-    /// <paramref name="width"/>Ã—<paramref name="height"/>) at each
-    /// <paramref name="queries"/> pair of grid coordinates, clamping to the
-    /// grid edges. Returns false when the library is absent.
-    /// </summary>
-    public static bool TryBilinearF32Batch(ReadOnlySpan<float> samples, int width, int height,
-        ReadOnlySpan<float> queries, Span<float> destination)
-    {
-        if (!Available || width < 2 || height < 2 || destination.Length < queries.Length / 2)
-            return false;
-
-        unsafe
-        {
-            fixed (float* samplesPtr = samples)
-            fixed (float* queriesPtr = queries)
-            fixed (float* outPtr = destination)
-                return meitou_bilinear_f32_batch(samplesPtr, (ulong)width, (ulong)height, queriesPtr,
-                    (ulong)(queries.Length / 2), outPtr) == 1;
-        }
-    }
-
-    /// <summary>
-    /// Bilinearly interpolates a float grid natively.
-    /// </summary>
-    [DllImport("meitou_perf")]
-    static unsafe extern int meitou_bilinear_f32_batch(float* samples, ulong width, ulong height, float* queries,
-        ulong count, float* destination);
 }
 
 

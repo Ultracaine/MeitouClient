@@ -681,47 +681,6 @@ pub extern "C" fn meitou_foliage_cull_group(
     1
 }
 
-// ---------------------------------------------------------------------------
-// Bilinear height batch over a row-major grid (the GroundHeights /
-// HeightWindow interpolation, float arithmetic in the same order)
-// ---------------------------------------------------------------------------
-
-/// samples: width*height floats, row-major. queries: count x 2 (u, v in
-/// grid coordinates). out: count floats. Clamps u/v to the grid, exactly
-/// like the managed window interpolation with its edge clamping.
-/// Returns 1 on success, 0 on null pointers or bad sizes.
-#[no_mangle]
-pub extern "C" fn meitou_bilinear_f32_batch(
-    samples: *const f32,
-    width: usize,
-    height: usize,
-    queries: *const f32,
-    count: usize,
-    out: *mut f32,
-) -> i32 {
-    if samples.is_null() || queries.is_null() || out.is_null() || width < 2 || height < 2 {
-        return 0;
-    }
-    let samples_slice = unsafe { std::slice::from_raw_parts(samples, width * height) };
-    let queries_slice = unsafe { std::slice::from_raw_parts(queries, count * 2) };
-    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, count) };
-    for (idx, q) in queries_slice.chunks_exact(2).enumerate() {
-        let u = q[0].clamp(0.0, (width - 1) as f32);
-        let v = q[1].clamp(0.0, (height - 1) as f32);
-        let i = ((u as usize).min(width - 2)) as usize;
-        let j = ((v as usize).min(height - 2)) as usize;
-        let fu = u - i as f32;
-        let fv = v - j as f32;
-        let h00 = samples_slice[j * width + i];
-        let h10 = samples_slice[j * width + i + 1];
-        let h01 = samples_slice[(j + 1) * width + i];
-        let h11 = samples_slice[(j + 1) * width + i + 1];
-        out_slice[idx] = h00 * (1.0 - fu) * (1.0 - fv) + h10 * fu * (1.0 - fv)
-            + h01 * (1.0 - fu) * fv + h11 * fu * fv;
-    }
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -835,15 +794,4 @@ mod tests {
         assert_eq!(pack_impostor(1.0, 0.25), HIDDEN);
     }
 
-    #[test]
-    fn bilinear_batch() {
-        // 2x2 grid, corners 0, 10, 20, 30.
-        let samples = [0.0f32, 10.0, 20.0, 30.0];
-        let queries = [0.5f32, 0.5];
-        let mut out = [0.0f32; 1];
-        assert_eq!(meitou_bilinear_f32_batch(
-            samples.as_ptr(), 2, 2, queries.as_ptr(), 1, out.as_mut_ptr(),
-        ), 1);
-        assert_eq!(out[0], 15.0);
-    }
 }

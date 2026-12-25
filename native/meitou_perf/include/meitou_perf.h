@@ -40,10 +40,6 @@ int meitou_foliage_cull_group(const void *instances, size_t instance_count,
     float *in_range_mesh_out, float *in_range_impostor_out,
     const float *fog, uint8_t fog_enabled, const float *near, int32_t *counts_out);
 
-/* Bilinear batch over a row-major float grid: queries are count x 2 (u, v). */
-int meitou_bilinear_f32_batch(const float *samples, size_t width, size_t height,
-    const float *queries, size_t count, float *out);
-
 #ifdef __cplusplus
 }
 #endif

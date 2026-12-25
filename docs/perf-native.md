@@ -35,11 +35,11 @@ fork).
   Output spans are sized to the group, so the managed `Array.Resize` growth
   disappears on the native path. This is the per-frame render-thread hotspot
   (`upd-foliage`, docs/bench.md).
-- **Frustum sphere batch** (`meitou_sphere_visible_batch`) and
-  **bilinear float batch** (`meitou_bilinear_f32_batch`): exposed through
-  `NativePerf` for batch callers; the single-sphere callers
-  (`FrustumTests.SphereVisible`) stay managed, since a P/Invoke call would
-  cost more than the loop.
+- **Frustum sphere batch** (`meitou_sphere_visible_batch`): exposed through
+  `NativePerf` for batch callers (SSE2 4-sphere path, tested); the
+  single-sphere callers (`FrustumTests.SphereVisible`) stay managed, since a
+  P/Invoke call would cost more than the loop. A bilinear batch export was
+  removed: no caller, no SIMD.
 
 ## Audit (why these first)
 

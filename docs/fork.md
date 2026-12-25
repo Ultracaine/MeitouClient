@@ -16,7 +16,7 @@
 
 - Крейт `native/meitou_perf` — Rust `cdylib` (`meitou_perf.dll` / `libmeitou_perf.so` / `libmeitou_perf.dylib`), C ABI в `native/meitou_perf/include/meitou_perf.h`, реализация в `native/meitou_perf/src/lib.rs`.
 - C# обёртка `src/Meitou.Data/Native/NativePerf.cs`: probe один раз (`meitou_perf_version() == 1`); если DLL нет — каждый вызов тихо уходит в managed fallback, поведение не меняется.
-- Kernel'ы: DDS decode (BC1/BC2/BC3/BC4/BC5/RxGB/uncompressed, все mip; BC7 — managed fallback), foliage group cull (`FoliageCull.CullGroup`: range/fade, frustum, `Pack`/`PackMesh`/`PackImpostor`, `NearMarked`, fog 10-элементная кодировка `FogVolumes.WriteCull`), sphere-visible batch, bilinear f32 batch.
+- Kernel'ы: DDS decode (BC1/BC2/BC3/BC4/BC5/RxGB/uncompressed, все mip; BC7 — managed fallback), foliage group cull (`FoliageCull.CullGroup`: range/fade, frustum, `Pack`/`PackMesh`/`PackImpostor`, `NearMarked`, fog 10-элементная кодировка `FogVolumes.WriteCull`), sphere-visible batch. Bilinear batch удалён как мёртвый экспорт (нет вызывающих).
 - Invariant: kernel'ы — операция-в-операцию транскрипция managed кода: integer arithmetic для DDS; IEEE float в том же порядке накопления для cull/frustum. Результаты bit-identical.
 - SIMD только на `x86_64`, с runtime detection (`avx2`/`sse3`/`sse2`): AVX2 gather для colour blocks, SSE3 shuffle для channel blocks, SSE2 batch по 4 сферам. Остальные архитектуры (aarch64/NEON) — scalar код с авто-векторизацией компилятора; ничего не хуже, чем было.
 - Базовая линия: `x86-64-v3` (AVX2/BMI2/FMA/LZCNT/POPCNT) только на x86-64: `native/meitou_perf/.cargo/config.toml`, `native/meitou_perf/build.ps1`, CI `RUSTFLAGS`. Проверено: `cargo test` — 10 passed при `RUSTFLAGS=-C target-cpu=x86-64-v3`.
@@ -37,7 +37,7 @@
 - Нумерация зеркалит upstream: `v<base>-rs-x86-64v3` (например `v0.48.0-rs-x86-64v3`), prerelease, никогда Latest. Notes — секция `## v<base>` из `CHANGELOG.md`, не суффиксная.
 - Локально: `scripts/build-fork-release.ps1 [-BaseVersion 0.48.0] [-Token <PAT>]`. Скрипт сначала синкает upstream, строит **только** `Meitou.Game` (`dotnet publish --self-contained`) + `meitou_perf.dll` для x86-64-v3, zip, создаёт тег **до** создания release через GitHub API, asset — через `curl` на `uploads.github.com` (`Invoke-RestMethod` там не работает).
 - CI: `.github/workflows/fork-release.yml` (`workflow_dispatch`) — win-x64 + linux-x64 через `tools/scripts/package-release.ps1` (инжектит `meitou_perf` для x86-64, пропускает NGX без Visual Studio).
-- Опубликовано: `v0.48.0-rs-x86-64v3` — https://github.com/Ultracaine/MeitouClient/releases/tag/v0.48.0-rs-x86-64v3 (asset `Meitou-0.48.0-rs-x86-64v3-win-x64.zip`, 88,503,522 bytes, содержит `meitou_perf.dll`).
+- Опубликовано: `v0.48.0-rs-x86-64v3` и `v0.49.1-rs-x86-64v3` (win-x64, содержат `meitou_perf.dll`); теги форка — только `*-rs-x86-64v3` (upstream-теги удалены с remote и локально). Спецификации форка — `openspec/`.
 
 ### Измерения (сцена `foliage`, окно, `cpu-times 60`)
 

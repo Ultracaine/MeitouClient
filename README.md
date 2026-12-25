@@ -1,69 +1,24 @@
-<p align="center">
-  <img src="assets/branding/header.png" alt="MeitouClient" width="100%">
-</p>
+# Ultracaine/MeitouClient
 
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/martinvlcek)
+Форк [VlcekM/MeitouClient](https://github.com/VlcekM/MeitouClient) — C#/.NET 11 перереализации движка Kenshi, которая запускает оригинальный контент, моды и сейвы без изменений.
 
-C#/.NET 11 reimplementation of [Kenshi](https://lofigames.com/), aiming to run original content,
-mods and saves unchanged. **No game assets are shipped; an installed legal copy is required.**
-Architecture/research: [docs index](docs/README.md). Website: [meitou.martinvlcek.sk](https://meitou.martinvlcek.sk/).
+## Что делает наш проект
 
-[![Contributors](assets/branding/contributors.png?v=5dc93bfe)](https://github.com/VlcekM/MeitouClient/graphs/contributors)
+Мы не переписываем игру, а ускоряем её горячие пути, не меняя поведения:
 
-## Modding
+- **Native accelerator** (`native/meitou_perf`, Rust `cdylib`): DDS decode (BC1/BC2/BC3/BC4/BC5/RxGB/uncompressed) и foliage group cull — операция-в-операцию транскрипции managed кода, bit-identical результаты. Без DLL игра работает на managed fallback.
+- **SIMD**: только на x86-64, с runtime detection (AVX2 gather, SSE3 shuffle, SSE2 batch по 4 сферам). Базовая линия — `x86-64-v3`; на других архитектурах scalar код, ничего не хуже.
+- **Particles**: оптимизация hot paths в managed коде (кэш exclusion masks, fast path `Collect`, precomputed frustum lengths) — результаты и determinism сохранены.
 
-MeitouClient should be fully compatible with Forgotten Construction Set Kenshi mods.
+## Цель
 
-We also have a C# modding API, do check out our [Wiki](https://github.com/VlcekM/MeitouClient/wiki/Writing-code-mods) for documentation!
+Быстрее рендер-поток и загрузка текстур при том же поведении игры: те же кадры, те же сейвы, те же моды. Форк живёт как rebase на `upstream/master`; релизы зеркалят upstream-нумерацию: `v<base>-rs-x86-64v3` (prerelease, только `Meitou.Game` + `meitou_perf.dll`).
 
-## Download and requirements
+## Где смотреть
 
-The easiest way to get the game is the [Meitou Launcher](https://github.com/VlcekM/MeitouClient/releases/latest): it installs and
-updates the game and manages mods. Download the newest one for
+- Спецификации форка: [openspec/](openspec/) (`project.md`, `specs/`, `changes/`).
+- Поддержка и состояние: [docs/fork.md](docs/fork.md).
+- Native-контракт: [docs/perf-native.md](docs/perf-native.md).
+- Синк: `scripts/sync-upstream.ps1`; релиз: `scripts/build-fork-release.ps1` (или CI `fork-release.yml`).
 
-[Windows](https://github.com/VlcekM/MeitouClient/releases/latest/download/MeitouLauncher-win-x64-Setup.exe) (Setup.exe),
-
-[Linux](https://github.com/VlcekM/MeitouClient/releases/latest/download/MeitouLauncher-linux-x64.AppImage) (AppImage),
-
-[macOS Apple silicon](https://github.com/VlcekM/MeitouClient/releases/latest/download/MeitouLauncher-osx-arm64-Setup.pkg) or
-
-[macOS Intel](https://github.com/VlcekM/MeitouClient/releases/latest/download/MeitouLauncher-osx-x64-Setup.pkg) (unsigned, Gatekeeper warns).
-
-For macOS 13 Ventura, use the .NET 10 legacy launcher:
-[Intel](https://github.com/VlcekM/MeitouClient/releases/latest/download/MeitouLauncherLegacy-osx-x64-legacy-Setup.pkg) or
-[Apple silicon](https://github.com/VlcekM/MeitouClient/releases/latest/download/MeitouLauncherLegacy-osx-arm64-legacy-Setup.pkg).
-It installs the matching legacy game builds; standard builds use .NET 11 and require macOS 14 or later.
-
-By hand: [releases](https://github.com/VlcekM/MeitouClient/releases) for Windows, Linux and macOS, unzip and run
-
-Steam installs, and GOG installs made by GOG Galaxy, Heroic, Lutris or Bottles, are located automatically; otherwise select the Kenshi folder when prompted,
-set KENSHI_PATH, or create git-ignored meitou.local.json in the repo/working/executable directory (on Linux and macOS also `~/.config/meitou/config.json`, the place the prompt saves to when the executable's folder is read-only):
-
-```json
-{ "kenshiPath": "<your Kenshi install directory>" }
-```
-
-RX 9000 Vulkan frame generation, included in Windows releases: [FSR 4](docs/render-post.md#fsr-4-frame-generation).
-
-## Build and run
-
-Building requires the [.NET 11 SDK](https://dotnet.microsoft.com/download).
-
-```text
-dotnet build -c Release
-dotnet test -c Release --filter "Category!=Slow&Category!=Bench"
-dotnet run -c Release --project src/Meitou.Game
-```
-
-Run the full suite before committing. Slow tests require assets/GPU/long runs; Bench tests assert
-timing and need a quiet machine. Game/viewer share the rendering and data libraries. Use
---help / viewer --world --help for options. Tab opens settings, F10 lists current keys, F11/F12
-show statistics/profiler. Game F5 saves/F9 loads; F2..F4 select1/2/5 speed, Space pauses,
-F6 cinematic camera, F7 hides UI. [Viewer guide](docs/viewer.md), [simulation](docs/simulation.md),
-[UI compatibility](docs/faithful-ui-parity.md).
-
-## Releases and license
-
-GPL-3.0-or-later, with [license exception](LICENSE-EXCEPTION.md). Readers and game logic use
-interoperability facts; proprietary SDKs/original content/decompiled code are not distributed.
-Contribution rules: [AGENTS.md](AGENTS.md); current choices: [DECISIONS.md](DECISIONS.md).
+Ассеты игры не поставляются: нужен легальный установленный Kenshi (`KENSHI_PATH`). Лицензия — GPL-3.0-or-later.
