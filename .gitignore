@@ -533,3 +533,7 @@ launchSettings.json
 
 # Native libraries built for older macOS releases
 macos-runtime/
+
+# Fork release output
+/out/
+
