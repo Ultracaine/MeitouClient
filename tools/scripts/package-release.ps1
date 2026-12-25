@@ -59,6 +59,21 @@ foreach ($project in $projects) {
 # The Unix runtime packs carry native debug symbols (*.dbg, *.dwarf, *.dSYM; ~250 MB): not shipped.
 Get-ChildItem $stage -Recurse -Include *.dbg, *.dwarf, *.dSYM | Remove-Item -Recurse -Force
 
+# Fork (rs-x86-64v3) builds: the native accelerator beside the exes, built for x86-64-v3.
+# Only x86-64 runtimes; other architectures keep the compiler baseline and no DLL is shipped.
+if ($Rid -in @("win-x64", "linux-x64") -and (Test-Path (Join-Path $root "native\meitou_perf\Cargo.toml"))) {
+    if (Get-Command cargo -ErrorAction SilentlyContinue) {
+        $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+        cargo build --release --manifest-path (Join-Path $root "native\meitou_perf\Cargo.toml")
+        if ($LASTEXITCODE -ne 0) { throw "meitou_perf build failed" }
+        $native = if ($windows) { "meitou_perf.dll" } else { "libmeitou_perf.so" }
+        Copy-Item (Join-Path $root "native\meitou_perf\target\release\$native") (Join-Path $stage $native) -Force
+        Write-Host "native   $native -> $stage"
+    } else {
+        Write-Host "warning   cargo not found; meitou_perf not shipped (managed fallback)"
+    }
+}
+
 # The settings the launcher's Graphics page shows, under the names this build saves them (docs/launcher.md "Graphics"). The file is the same
 # for every runtime, so the host's own build writes it: the staged exe may be for another one.
 dotnet run --project (Join-Path $root "src/Meitou.Game/Meitou.Game.csproj") -c Release -p:MeitouLegacyMac=$legacy -- --settings-schema (Join-Path (Resolve-Path $stage) "settings-schema.json")
@@ -166,18 +181,21 @@ if ($windows) {
     # with MSVC's linker, as tools/scripts/build-ngx-shim-win.sh does with lld-link and xwin on Linux (same library, checksum and exports).
     $ngxLib = Get-Archive "https://github.com/NVIDIA/DLSS/raw/v310.9.16/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib" "nvsdk_ngx_s-310.9.16.lib"
     if ((Get-FileHash $ngxLib -Algorithm SHA256).Hash -ne "7B9A5239C1145AF5F645AB472AA066F9EA79DB36AC819562312AAE69D65F3765") { throw "${ngxLib}: SHA-256 mismatch" }
-    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vs) { throw "no Visual Studio with the C++ tools (MSVC's linker builds meitou_ngx.dll)" }
-    $ngxExports = (@("Init_with_ProjectID", "Shutdown1", "GetCapabilityParameters", "AllocateParameters", "DestroyParameters", "CreateFeature1", "ReleaseFeature",
-        "EvaluateFeature_C", "RequiredExtensions" | ForEach-Object { "-export:NVSDK_NGX_VULKAN_$_" }) +
-        @("SetI", "SetUI", "SetF", "SetVoidPointer", "GetI", "GetUI" | ForEach-Object { "-export:NVSDK_NGX_Parameter_$_" })) -join " "
-    $ngxDir = Join-Path $Cache "ngx-link"
-    New-Item -ItemType Directory -Force $ngxDir | Out-Null
-    cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && link -dll -nologo -out:`"$ngxDir\meitou_ngx.dll`" -machine:x64 -defaultlib:libcmt -defaultlib:libucrt -defaultlib:libvcruntime -defaultlib:libcpmt -defaultlib:kernel32 -defaultlib:advapi32 -defaultlib:user32 -wholearchive:`"$ngxLib`" $ngxExports"
-    if ($LASTEXITCODE -ne 0) { throw "linking meitou_ngx.dll failed" }
-    Copy-Item (Join-Path $ngxDir "meitou_ngx.dll") $stage
-    New-Item -ItemType Directory -Force (Join-Path $stage "licenses/NVIDIA") | Out-Null
-    Copy-Item (Get-Archive "https://github.com/NVIDIA/DLSS/raw/v310.9.16/LICENSE.txt" "dlss-310.9.16-LICENSE.txt") (Join-Path $stage "licenses/NVIDIA/dlss-LICENSE.txt")
+    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+    if (-not $vs) {
+        Write-Host "warning   no Visual Studio with the C++ tools; meitou_ngx.dll skipped (DLSS frame generation unavailable)"
+    } else {
+        $ngxExports = (@("Init_with_ProjectID", "Shutdown1", "GetCapabilityParameters", "AllocateParameters", "DestroyParameters", "CreateFeature1", "ReleaseFeature",
+            "EvaluateFeature_C", "RequiredExtensions" | ForEach-Object { "-export:NVSDK_NGX_VULKAN_$_" }) +
+            @("SetI", "SetUI", "SetF", "SetVoidPointer", "GetI", "GetUI" | ForEach-Object { "-export:NVSDK_NGX_Parameter_$_" })) -join " "
+        $ngxDir = Join-Path $Cache "ngx-link"
+        New-Item -ItemType Directory -Force $ngxDir | Out-Null
+        cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && link -dll -nologo -out:`"$ngxDir\meitou_ngx.dll`" -machine:x64 -defaultlib:libcmt -defaultlib:libucrt -defaultlib:libvcruntime -defaultlib:libcpmt -defaultlib:kernel32 -defaultlib:advapi32 -defaultlib:user32 -wholearchive:`"$ngxLib`" $ngxExports"
+        if ($LASTEXITCODE -ne 0) { throw "linking meitou_ngx.dll failed" }
+        Copy-Item (Join-Path $ngxDir "meitou_ngx.dll") $stage
+        New-Item -ItemType Directory -Force (Join-Path $stage "licenses/NVIDIA") | Out-Null
+        Copy-Item (Get-Archive "https://github.com/NVIDIA/DLSS/raw/v310.9.16/LICENSE.txt" "dlss-310.9.16-LICENSE.txt") (Join-Path $stage "licenses/NVIDIA/dlss-LICENSE.txt")
+    }
 }
 
 if ($linux) {
