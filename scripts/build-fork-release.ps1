@@ -54,7 +54,7 @@ Copy-Item (Join-Path $Repo "native\meitou_perf\target\release\meitou_perf.dll") 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipPath = Join-Path $Repo "out\Meitou-$Version-$Rid.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stage), (Resolve-Path (Split-Path $zipPath)), [IO.Compression.CompressionLevel]::Optimal, $true)
+[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $stage), $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true)
 Write-Host "release   $zipPath"
 
 # 6. Tag and publish via the GitHub API (no gh CLI needed).
