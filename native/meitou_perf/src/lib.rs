@@ -14,7 +14,7 @@
 // Version probe
 // ---------------------------------------------------------------------------
 
-/// ABI version. 1: DDS BC1/BC2/BC3/BC4/BC5/RxGB/uncompressed decode,
+/// ABI version. 1: DDS BC1/BC2/BC3/BC4/BC5/BC7/RxGB/uncompressed decode,
 /// frustum sphere batch, foliage group cull.
 #[no_mangle]
 pub extern "C" fn meitou_perf_version() -> u32 {
@@ -32,6 +32,7 @@ const BC2: i32 = 1;
 const BC3: i32 = 2;
 const BC4: i32 = 3;
 const BC5: i32 = 4;
+const BC7: i32 = 5;
 const RXGB: i32 = 6;
 const UNCOMPRESSED: i32 = 7;
 
@@ -202,6 +203,172 @@ fn decode_channel_block(src: &[u8], values: &mut [u8; 16]) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// BC7 (BPTC) block decode (mirrors Bc7.DecodeBlock, integer arithmetic only;
+// tables are the published partition/anchor tables from Bc7.cs)
+// ---------------------------------------------------------------------------
+
+type Bc7Mode = (i32, i32, i32, i32, i32, i32, i32, i32, i32);
+// (subsets, part_bits, rot_bits, sel_bits, color_bits, alpha_bits, p_bits, idx_bits, idx2_bits)
+const BC7_MODES: [Bc7Mode; 8] = [(3, 4, 0, 0, 4, 0, 1, 3, 0), (2, 6, 0, 0, 6, 0, 2, 3, 0), (3, 6, 0, 0, 5, 0, 0, 2, 0), (2, 6, 0, 0, 7, 0, 1, 2, 0), (1, 0, 2, 1, 5, 6, 0, 2, 3), (1, 0, 2, 0, 7, 8, 0, 2, 2), (1, 0, 0, 0, 7, 7, 1, 4, 0), (2, 6, 0, 0, 5, 5, 1, 2, 0)];
+const BC7_WEIGHTS2: [i32; 4] = [0, 21, 43, 64];
+const BC7_WEIGHTS3: [i32; 8] = [0, 9, 18, 27, 37, 46, 55, 64];
+const BC7_WEIGHTS4: [i32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
+const BC7_SUBSETS2: [u32; 64] = [0x50505050, 0x40404040, 0x54545454, 0x54505040, 0x50404000, 0x55545450, 0x55545040, 0x54504000, 0x50400000, 0x55555450, 0x55544000, 0x54400000, 0x55555440, 0x55550000, 0x55555500, 0x55000000, 0x55150100, 0x00004054, 0x15010000, 0x00405054, 0x00004050, 0x15050100, 0x05010000, 0x40505054, 0x00404050, 0x05010100, 0x14141414, 0x05141450, 0x01155440, 0x00555500, 0x15014054, 0x05414150, 0x44444444, 0x55005500, 0x11441144, 0x05055050, 0x05500550, 0x11114444, 0x41144114, 0x44111144, 0x15055054, 0x01055040, 0x05041050, 0x05455150, 0x14414114, 0x50050550, 0x41411414, 0x00141400, 0x00041504, 0x00105410, 0x10541000, 0x04150400, 0x50410514, 0x41051450, 0x05415014, 0x14054150, 0x41050514, 0x41505014, 0x40011554, 0x54150140, 0x50505500, 0x00555050, 0x15151010, 0x54540404];
+const BC7_SUBSETS3: [u32; 64] = [0xAA685050, 0x6A5A5040, 0x5A5A4200, 0x5450A0A8, 0xA5A50000, 0xA0A05050, 0x5555A0A0, 0x5A5A5050, 0xAA550000, 0xAA555500, 0xAAAA5500, 0x90909090, 0x94949494, 0xA4A4A4A4, 0xA9A59450, 0x2A0A4250, 0xA5945040, 0x0A425054, 0xA5A5A500, 0x55A0A0A0, 0xA8A85454, 0x6A6A4040, 0xA4A45000, 0x1A1A0500, 0x0050A4A4, 0xAAA59090, 0x14696914, 0x69691400, 0xA08585A0, 0xAA821414, 0x50A4A450, 0x6A5A0200, 0xA9A58000, 0x5090A0A8, 0xA8A09050, 0x24242424, 0x00AA5500, 0x24924924, 0x24499224, 0x50A50A50, 0x500AA550, 0xAAAA4444, 0x66660000, 0xA5A0A5A0, 0x50A050A0, 0x69286928, 0x44AAAA44, 0x66666600, 0xAA444444, 0x54A854A8, 0x95809580, 0x96969600, 0xA85454A8, 0x80959580, 0xAA141414, 0x96960000, 0xAAAA1414, 0xA05050A0, 0xA0A5A5A0, 0x96000000, 0x40804080, 0xA9A8A9A8, 0xAAAAAA44, 0x2A4A5254];
+const BC7_ANCHOR2: [u8; 64] = [15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2, 15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15];
+const BC7_ANCHOR3_A: [u8; 64] = [3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3, 3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5, 15, 15, 8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15, 3, 15, 5, 5, 5, 8, 5, 10, 5, 10, 8, 13, 15, 12, 3, 3];
+const BC7_ANCHOR3_B: [u8; 64] = [15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8, 15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8, 15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8, 15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8];
+
+struct Bc7Reader {
+    lo: u64,
+    hi: u64,
+    pos: i32,
+}
+
+impl Bc7Reader {
+    fn read(&mut self, n: i32) -> i32 {
+        if n == 0 {
+            return 0;
+        }
+        if self.pos >= 128 {
+            self.pos += n;
+            return 0;
+        }
+        let mut v: u64 = if self.pos < 64 { self.lo >> self.pos } else { self.hi >> (self.pos - 64) };
+        if self.pos < 64 && self.pos + n > 64 {
+            v |= self.hi << (64 - self.pos);
+        }
+        self.pos += n;
+        (v & ((1u64 << n) - 1)) as i32
+    }
+}
+
+fn bc7_weight(bits: i32, index: i32) -> i32 {
+    match bits {
+        2 => BC7_WEIGHTS2[index as usize],
+        3 => BC7_WEIGHTS3[index as usize],
+        _ => BC7_WEIGHTS4[index as usize],
+    }
+}
+
+fn bc7_mix(a: i32, b: i32, w: i32) -> i32 {
+    (a * (64 - w) + b * w + 32) >> 6
+}
+
+fn decode_bc7_block(src: &[u8], block: &mut [u8; 64]) -> bool {
+    if src.len() < 16 {
+        return false;
+    }
+    let lo = u64::from_le_bytes([src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7]]);
+    let hi = u64::from_le_bytes([src[8], src[9], src[10], src[11], src[12], src[13], src[14], src[15]]);
+    let mut reader = Bc7Reader { lo, hi, pos: 0 };
+    let mut mode = 0;
+    while mode < 8 && reader.read(1) == 0 {
+        mode += 1;
+    }
+    if mode >= 8 {
+        for b in block.iter_mut() {
+            *b = 0;
+        }
+        return true;
+    }
+    let m = BC7_MODES[mode];
+    let partition = reader.read(m.1);
+    let rotation = reader.read(m.2);
+    let selection = reader.read(m.3);
+    let endpoints = (m.0 * 2) as usize;
+    let mut raw = [0i32; 24];
+    for ch in 0..3usize {
+        for e in 0..endpoints {
+            raw[e * 4 + ch] = reader.read(m.4);
+        }
+    }
+    for e in 0..endpoints {
+        raw[e * 4 + 3] = if m.5 > 0 { reader.read(m.5) } else { 0 };
+    }
+    let mut pbit = [0i32; 6];
+    if m.6 == 1 {
+        for e in 0..endpoints {
+            pbit[e] = reader.read(1);
+        }
+    } else if m.6 == 2 {
+        for s in 0..(m.0 as usize) {
+            let v = reader.read(1);
+            pbit[s * 2] = v;
+            pbit[s * 2 + 1] = v;
+        }
+    }
+    let mut ep = [0i32; 24];
+    for e in 0..endpoints {
+        for ch in 0..4usize {
+            let mut bits = if ch < 3 { m.4 } else { m.5 };
+            if bits == 0 {
+                ep[e * 4 + ch] = 255;
+                continue;
+            }
+            let mut v = raw[e * 4 + ch];
+            if m.6 != 0 {
+                v = v << 1 | pbit[e];
+                bits += 1;
+            }
+            ep[e * 4 + ch] = (v << (8 - bits)) | if 2 * bits >= 8 { v >> (2 * bits - 8) } else { v << (8 - (2 * bits)) };
+        }
+    }
+    let subsets: u32 = if m.0 == 1 { 0 } else if m.0 == 2 { BC7_SUBSETS2[partition as usize] } else { BC7_SUBSETS3[partition as usize] };
+    let subset = |i: usize| -> usize { ((subsets >> (2 * i)) & 3) as usize };
+    let anchor = |s: usize| -> usize {
+        if s == 0 { 0 } else if m.0 == 2 { BC7_ANCHOR2[partition as usize] as usize } else if s == 1 { BC7_ANCHOR3_A[partition as usize] as usize } else { BC7_ANCHOR3_B[partition as usize] as usize }
+    };
+    let mut idx = [0i32; 16];
+    let mut idx2 = [0i32; 16];
+    for i in 0..16usize {
+        idx[i] = reader.read(if anchor(subset(i)) == i { m.7 - 1 } else { m.7 });
+    }
+    if m.8 > 0 {
+        for i in 0..16usize {
+            idx2[i] = reader.read(if i == 0 { m.8 - 1 } else { m.8 });
+        }
+    }
+    for i in 0..16usize {
+        let s = subset(i);
+        let mut color_idx = idx[i];
+        let mut color_bits = m.7;
+        let mut alpha_idx = idx[i];
+        let mut alpha_bits = m.7;
+        if m.8 > 0 {
+            if selection == 0 {
+                alpha_idx = idx2[i];
+                alpha_bits = m.8;
+            } else {
+                color_idx = idx2[i];
+                color_bits = m.8;
+                alpha_idx = idx[i];
+                alpha_bits = m.7;
+            }
+        }
+        let e0 = s * 2 * 4;
+        let e1 = e0 + 4;
+        let wc = bc7_weight(color_bits, color_idx);
+        let wa = bc7_weight(alpha_bits, alpha_idx);
+        let mut r = bc7_mix(ep[e0], ep[e1], wc);
+        let mut g = bc7_mix(ep[e0 + 1], ep[e1 + 1], wc);
+        let mut b = bc7_mix(ep[e0 + 2], ep[e1 + 2], wc);
+        let mut a = bc7_mix(ep[e0 + 3], ep[e1 + 3], wa);
+        match rotation {
+            1 => { let t = r; r = a; a = t; }
+            2 => { let t = g; g = a; a = t; }
+            3 => { let t = b; b = a; a = t; }
+            _ => {}
+        }
+        block[i * 4] = r as u8;
+        block[i * 4 + 1] = g as u8;
+        block[i * 4 + 2] = b as u8;
+        block[i * 4 + 3] = a as u8;
+    }
+    true
+}
+
 fn decode_block(format: i32, src: &[u8], block: &mut [u8; 64], channel: &mut [u8; 16]) -> bool {
     match format {
         BC1 => decode_colour_block(src, block, true),
@@ -234,6 +401,11 @@ fn decode_block(format: i32, src: &[u8], block: &mut [u8; 64], channel: &mut [u8
                 block[i * 4 + 1] = channel[i];
                 block[i * 4 + 2] = channel[i];
                 block[i * 4 + 3] = 255;
+            }
+        }
+        BC7 => {
+            if !decode_bc7_block(src, block) {
+                return false;
             }
         }
         BC5 => {
@@ -323,7 +495,7 @@ fn decode_uncompressed(
 }
 
 /// Decodes one surface (one depth slice). Returns 1 on success, 0 on
-/// fallback (BC7, unsupported format, bad lengths, null pointers).
+/// fallback (unsupported format, bad lengths, null pointers).
 #[no_mangle]
 pub extern "C" fn meitou_dds_decode(
     format: i32,
@@ -356,7 +528,7 @@ pub extern "C" fn meitou_dds_decode(
     }
     let block_bytes: usize = match format {
         BC1 | BC4 => 8,
-        BC2 | BC3 | BC5 | RXGB => 16,
+        BC2 | BC3 | BC5 | BC7 | RXGB => 16,
         _ => return 0,
     };
     let blocks_x = (width + 3) / 4;
@@ -780,6 +952,83 @@ mod tests {
             planes.as_ptr(), 1, spheres.as_ptr(), 5, out.as_mut_ptr(),
         ), 1);
         assert_eq!(out, [0, 1, 1, 1, 1]);
+    }
+
+    fn bc7_push(data: &mut [u8; 16], pos: &mut i32, value: i32, bits: i32) {
+        for k in 0..bits {
+            if (value >> k) & 1 != 0 {
+                data[(*pos / 8) as usize] |= 1 << (*pos % 8);
+            }
+            *pos += 1;
+        }
+    }
+
+    #[test]
+    fn bc7_reserved_mode_transparent() {
+        // Eight leading zero mode bits, then a 1: reserved mode -> transparent black.
+        let src = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut block = [255u8; 64];
+        assert!(decode_bc7_block(&src, &mut block));
+        assert!(block.iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn bc7_mode0_zero_endpoints_alpha_255() {
+        // Mode 0 (first bit 1), partition 0, all endpoints and p-bits zero:
+        // colour endpoints expand to 0, alpha bits 0 -> 255, every pixel (0,0,0,255).
+        let src = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut block = [0u8; 64];
+        assert!(decode_bc7_block(&src, &mut block));
+        for i in 0..16 {
+            assert_eq!(&block[i * 4..i * 4 + 4], &[0, 0, 0, 255]);
+        }
+    }
+
+    #[test]
+    fn bc7_mode6_anchor_short_index() {
+        // Mode 6: black/white endpoints (7-bit), p-bits 0. Pixel 0 uses a
+        // 3-bit index (anchor), the rest 4-bit. Index 7 -> weight 30 -> 120,
+        // index 15 -> weight 64 -> 255.
+        let mut src = [0u8; 16];
+        let mut pos = 0;
+        bc7_push(&mut src, &mut pos, 0, 6);
+        bc7_push(&mut src, &mut pos, 1, 1);
+        for _ in 0..3 {
+            bc7_push(&mut src, &mut pos, 0, 7);
+            bc7_push(&mut src, &mut pos, 127, 7);
+        }
+        bc7_push(&mut src, &mut pos, 0, 7);
+        bc7_push(&mut src, &mut pos, 127, 7);
+        bc7_push(&mut src, &mut pos, 0, 1);
+        bc7_push(&mut src, &mut pos, 0, 1);
+        bc7_push(&mut src, &mut pos, 7, 3);
+        for _ in 1..16 {
+            bc7_push(&mut src, &mut pos, 15, 4);
+        }
+        assert_eq!(pos, 128);
+        let mut block = [0u8; 64];
+        assert!(decode_bc7_block(&src, &mut block));
+        assert_eq!(&block[0..4], &[119, 119, 119, 119]);
+        assert_eq!(&block[4..8], &[254, 254, 254, 254]);
+        // All indices zero -> every pixel is the black endpoint.
+        let mut src0 = [0u8; 16];
+        let mut pos0 = 0;
+        bc7_push(&mut src0, &mut pos0, 0, 6);
+        bc7_push(&mut src0, &mut pos0, 1, 1);
+        for _ in 0..3 {
+            bc7_push(&mut src0, &mut pos0, 0, 7);
+            bc7_push(&mut src0, &mut pos0, 127, 7);
+        }
+        bc7_push(&mut src0, &mut pos0, 0, 7);
+        bc7_push(&mut src0, &mut pos0, 127, 7);
+        bc7_push(&mut src0, &mut pos0, 0, 1);
+        bc7_push(&mut src0, &mut pos0, 0, 1);
+        bc7_push(&mut src0, &mut pos0, 0, 3);
+        for _ in 1..16 {
+            bc7_push(&mut src0, &mut pos0, 0, 4);
+        }
+        assert!(decode_bc7_block(&src0, &mut block));
+        assert!(block.iter().all(|b| *b == 0));
     }
 
     #[test]

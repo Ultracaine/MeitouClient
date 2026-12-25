@@ -26,8 +26,10 @@ fork).
 
 ## Kernels in use
 
-- **DDS decode** (`DdsDecoder.Decode`): BC1/BC2/BC3/BC4/BC5/RxGB and
-  uncompressed surfaces, all mip levels. BC7 falls back (managed `Bc7`).
+- **DDS decode** (`DdsDecoder.Decode`): BC1/BC2/BC3/BC4/BC5/BC7/RxGB and
+  uncompressed surfaces, all mip levels. BC7 (all 8 modes, partition/anchor
+  tables, p-bits and index selection) is transcribed operation-for-operation
+  from `Bc7.cs`; bad data still falls back to the managed decoder.
   This is a loading/streaming cost, not a per-frame cost.
 - **Foliage group cull** (`FoliageCull.CullGroup`): range fade, frustum
   sphere test (normal lengths computed once per call), `Pack`/`PackMesh`/
@@ -59,8 +61,7 @@ Ranked next candidates, not yet native:
    chains per chunk; a parallel chunk API, not serial.
 4. **Shadow-cascade caster cull**: test instances once against all cascade
    planes instead of refitting per cascade.
-5. **DDS BC7 decode**: only remaining DDS format without a native path.
-6. **Height/bicubic sampling** (`HeightSnapshot`, `FoliageLayout` workers):
+5. **Height/bicubic sampling** (`HeightSnapshot`, `FoliageLayout` workers):
    worker throughput only.
 
 Low value (do not native): SHA-256 (hardware-accelerated), JSON/config

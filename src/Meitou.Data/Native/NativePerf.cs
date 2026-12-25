@@ -57,7 +57,7 @@ public static class NativePerf
     /// <summary>
     /// Decodes one DDS surface (one depth slice) into <paramref name="rgba"/>.
     /// Returns false when the library is absent or the format is unsupported
-    /// (BC7) or the data is too short, so the caller falls back to the
+    /// or the data is too short, so the caller falls back to the
     /// managed <c>DdsDecoder</c>. <paramref name="format"/> is the
     /// <c>DdsFormat</c> declaration value; the channel masks are used only
     /// for <c>Uncompressed</c>.

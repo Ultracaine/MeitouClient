@@ -14,7 +14,7 @@ uint32_t meitou_perf_version(void);
 
 /* DDS decode: format is the DdsFormat declaration value
  * (0 Bc1, 1 Bc2, 2 Bc3, 3 Bc4, 4 Bc5, 5 Bc7, 6 Rxgb, 7 Uncompressed).
- * BC7 returns 0 (managed fallback). Channel masks are used only for Uncompressed. */
+ * Channel masks are used only for Uncompressed. */
 int meitou_dds_decode(int format, int bit_count, uint32_t red, uint32_t green,
     uint32_t blue, uint32_t alpha, uint8_t luminance,
     const uint8_t *data, size_t data_len, size_t width, size_t height,

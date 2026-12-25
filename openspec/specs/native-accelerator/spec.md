@@ -14,13 +14,14 @@ without changing behaviour.
 
 ### Requirement: DDS decode
 
-The system SHALL decode BC1/BC2/BC3/BC4/BC5/RxGB and uncompressed DDS
-surfaces natively, all mip levels, with integer arithmetic only.
-BC7 SHALL fall back to managed `Bc7`.
+The system SHALL decode BC1/BC2/BC3/BC4/BC5/BC7/RxGB and uncompressed DDS
+surfaces natively, all mip levels, with integer arithmetic only. BC7 SHALL
+use all 8 modes, partition/anchor tables, p-bits and index selection, as
+transcribed from `Bc7.cs`.
 
 - Scenario: BC7 surface
   - WHEN `DdsDecoder.Decode` is called with `Bc7`
-  - THEN the native call is skipped and managed decode runs.
+  - THEN the native decode runs and, on bad data, falls back to managed `Bc7`.
 
 ### Requirement: Foliage group cull
 
@@ -56,5 +57,4 @@ Single-sphere callers SHALL stay managed.
 
 ## Deferred
 
-- DDS BC7 native decode.
 - Second native kernel (navmesh `TryStand`/`StepBody` or NavQuery A*).
