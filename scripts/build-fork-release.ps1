@@ -71,7 +71,9 @@ git -C $Repo push origin "v$Version"
 $release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/Ultracaine/MeitouClient/releases" -Headers $headers `
     -Body (@{ tag_name = "v$Version"; name = "Meitou $Version"; body = $notes; prerelease = $true; draft = $false; target_commitish = $fullCommit } | ConvertTo-Json)
 $assetName = Split-Path $zipPath -Leaf
-$bytes = [IO.File]::ReadAllBytes($zipPath)
-Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/Ultracaine/MeitouClient/releases/$($release.id)/assets?name=$assetName" `
-    -Headers $headers -ContentType "application/octet-stream" -Body $bytes
+$uploadUrl = $release.upload_url.Replace('{?name,label}', '')
+# Invoke-RestMethod cannot parse uploads.github.com URLs here; curl uploads the asset.
+& curl.exe -s -X POST -H "Authorization: Bearer $Token" -H "Accept: application/vnd.github+json" `
+    -H "Content-Type: application/octet-stream" --data-binary "@$zipPath" "${uploadUrl}?name=$assetName"
+if ($LASTEXITCODE -ne 0) { throw "asset upload failed" }
 Write-Host "published  v$Version  https://github.com/Ultracaine/MeitouClient/releases/tag/v$Version"
